@@ -27,8 +27,8 @@ func shabHeaders() map[string]string {
 	}
 }
 
-// SHABSearch searches SHAB publications by keyword and optional rubric filter.
-func (c *Client) SHABSearch(keyword string, rubrics []string, page, size int) (*SHABSearchResult, error) {
+// shabSearchRaw executes a single SHAB keyword search against the API.
+func (c *Client) shabSearchRaw(keyword string, rubrics []string, page, size int) (*SHABSearchResult, error) {
 	params := url.Values{}
 	if keyword != "" {
 		params.Set("keyword", keyword)
@@ -49,6 +49,61 @@ func (c *Client) SHABSearch(keyword string, rubrics []string, page, size int) (*
 		return nil, fmt.Errorf("SHAB search: %w", err)
 	}
 	return &result, nil
+}
+
+// shabPluralVariant returns the singular/plural flip of the last word in the
+// query (e.g. "Ampler Bike" → "Ampler Bikes", "Ampler Bikes" → "Ampler Bike").
+// Returns "" when no sensible variant can be derived.
+func shabPluralVariant(query string) string {
+	words := strings.Fields(query)
+	if len(words) == 0 {
+		return ""
+	}
+	last := words[len(words)-1]
+	var alt string
+	if strings.HasSuffix(last, "s") || strings.HasSuffix(last, "S") {
+		alt = last[:len(last)-1]
+	} else {
+		alt = last + "s"
+	}
+	if alt == last {
+		return ""
+	}
+	words[len(words)-1] = alt
+	return strings.Join(words, " ")
+}
+
+// SHABSearch searches SHAB publications by keyword and optional rubric filter.
+// It automatically also searches the singular/plural variant of the keyword
+// (e.g. "Ampler Bike" also finds "Ampler Bikes") and merges deduplicated results.
+func (c *Client) SHABSearch(keyword string, rubrics []string, page, size int) (*SHABSearchResult, error) {
+	result, err := c.shabSearchRaw(keyword, rubrics, page, size)
+	if err != nil {
+		return nil, err
+	}
+
+	alt := shabPluralVariant(keyword)
+	if alt == "" || alt == keyword {
+		return result, nil
+	}
+
+	altResult, altErr := c.shabSearchRaw(alt, rubrics, page, size)
+	if altErr != nil {
+		return result, nil // ignore variant errors; primary result is good
+	}
+
+	seen := make(map[string]bool, len(result.Content))
+	for _, pub := range result.Content {
+		seen[pub.Meta.ID] = true
+	}
+	for _, pub := range altResult.Content {
+		if !seen[pub.Meta.ID] {
+			seen[pub.Meta.ID] = true
+			result.Content = append(result.Content, pub)
+			result.Total++
+		}
+	}
+	return result, nil
 }
 
 // SHABResolveID resolves a publication number (e.g. "HR02-1005024497") to its UUID

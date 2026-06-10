@@ -6,6 +6,20 @@ import (
 	"testing"
 )
 
+func TestSHABPluralVariant(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"Ampler Bike", "Ampler Bikes"},
+		{"Ampler Bikes", "Ampler Bike"},
+		{"Müller AG", "Müller AGs"},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := shabPluralVariant(c.in); got != c.want {
+			t.Errorf("shabPluralVariant(%q) = %q, want %q", c.in, got, c.want)
+		}
+	}
+}
+
 func TestSHABParseHR02Fixture(t *testing.T) {
 	data, err := os.ReadFile("testdata/shab_hr02.xml")
 	if err != nil {
