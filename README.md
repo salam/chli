@@ -135,6 +135,12 @@ chli shab search "Konkurs"
 # Filter by rubric
 chli shab search "AG" --rubric HR,KK
 
+# Period, subrubric (new/HR01, mutation/HR02, deletion/HR03) and legal form;
+# the query is optional with a filter. --legal-form is filtered client-side and
+# includes the content (text, company, purpose) of each hit.
+chli shab search --subrubric new --legal-form stiftung --since 2026-11-20 --until 2026-11-27 --json
+chli shab search "Muster" --subrubric mutation --since 2026-11-01 --content --json
+
 # Full publication detail — company, seat, address, auditor, changes
 # (accepts the publication number or the internal UUID)
 chli shab publication HR02-1006615899

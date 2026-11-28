@@ -225,11 +225,17 @@ type SHABSearchResult struct {
 	Content     []SHABPublication `json:"content"`
 	Total       int               `json:"total"`
 	PageRequest SHABPageRequest   `json:"pageRequest"`
+	// Scanned and Truncated are only set by a legal-form search (client-side filter):
+	// raw publications read, and whether raw results were left unread.
+	Scanned   int  `json:"scanned,omitempty"`
+	Truncated bool `json:"truncated,omitempty"`
 }
 
 // SHABPublication represents a single publication entry from search.
 type SHABPublication struct {
 	Meta SHABMeta `json:"meta"`
+	// Content is only present when the search asked for it (--content, --legal-form).
+	Content *SHABSearchContent `json:"content,omitempty"`
 }
 
 // SHABMeta holds metadata for a SHAB publication from search results.
