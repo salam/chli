@@ -8,7 +8,9 @@ import (
 	"time"
 )
 
-const shabBaseURL = "https://shab.ch/api/v1/"
+// shabBaseURL is a variable so tests can point it at a local server.
+var shabBaseURL = "https://shab.ch/api/v1/"
+
 const shabCacheTTL = 1 * time.Hour
 
 // SHABPublicationURL returns the public shab.ch detail URL for a publication UUID.
@@ -29,26 +31,7 @@ func shabHeaders() map[string]string {
 
 // shabSearchRaw executes a single SHAB keyword search against the API.
 func (c *Client) shabSearchRaw(keyword string, rubrics []string, page, size int) (*SHABSearchResult, error) {
-	params := url.Values{}
-	if keyword != "" {
-		params.Set("keyword", keyword)
-	}
-	if len(rubrics) > 0 {
-		params.Set("rubrics", strings.Join(rubrics, ","))
-	}
-	params.Set("publicationStates", "PUBLISHED,CANCELLED")
-	params.Set("pageRequest.page", fmt.Sprintf("%d", page))
-	params.Set("pageRequest.size", fmt.Sprintf("%d", size))
-	params.Set("includeContent", "false")
-	params.Set("allowRubricSelection", "false")
-
-	u := shabBaseURL + "publications?" + params.Encode()
-
-	var result SHABSearchResult
-	if err := c.DoGetWithHeaders(u, shabHeaders(), &result, shabCacheTTL); err != nil {
-		return nil, fmt.Errorf("SHAB search: %w", err)
-	}
-	return &result, nil
+	return c.shabSearchRawOpts(SHABSearchOptions{Keyword: keyword, Rubrics: rubrics}, page, size, false)
 }
 
 // shabPluralVariant returns the singular/plural flip of the last word in the

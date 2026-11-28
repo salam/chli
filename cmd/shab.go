@@ -17,19 +17,25 @@ var shabCmd = &cobra.Command{
 }
 
 var shabSearchCmd = &cobra.Command{
-	Use:   "search <query>",
+	Use:   "search [query]",
 	Short: "Search SHAB publications",
-	Args:  cobra.MinimumNArgs(1),
+	Long: `Search SHAB publications by keyword, rubric, subrubric, period and legal form.
+
+The query may be left out when a filter is given, e.g. all new foundations of a week:
+  chli shab search --subrubric new --legal-form stiftung --since 2026-11-20 --until 2026-11-27 --json
+
+--subrubric replaces --rubric (HR01 = Neueintragung, HR02 = Mutation, HR03 = Löschung).
+--legal-form is filtered on the client side (the SHAB API has no such filter): chli reads
+raw pages of 200 with content until --size matches are found (at most --max-scan pages);
+the JSON result then carries "scanned" and, if raw results were left unread, "truncated".
+--content (implied by --legal-form) adds publicationText, commonsNew/commonsActual
+(company, purpose) and transaction to every hit. JSON: the global --json flag, or any
+non-interactive output.`,
+	Args: cobra.ArbitraryArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		query := strings.Join(args, " ")
-
-		rubricFlag, _ := cmd.Flags().GetString("rubric")
-		page, _ := cmd.Flags().GetInt("page")
-		size, _ := cmd.Flags().GetInt("size")
-
-		var rubrics []string
-		if rubricFlag != "" {
-			rubrics = strings.Split(rubricFlag, ",")
+		opts, err := shabSearchOptions(cmd, args)
+		if err != nil {
+			return err
 		}
 
 		client, err := api.NewClient()
@@ -40,7 +46,12 @@ var shabSearchCmd = &cobra.Command{
 		client.NoCache = noCache
 		client.Refresh = refresh
 
-		result, err := client.SHABSearch(query, rubrics, page, size)
+		var result *api.SHABSearchResult
+		if opts.Filtered() || opts.Content {
+			result, err = client.SHABSearchFiltered(opts)
+		} else {
+			result, err = client.SHABSearch(opts.Keyword, opts.Rubrics, opts.Page, opts.Size)
+		}
 		if err != nil {
 			output.Error(err.Error())
 			os.Exit(1)
@@ -51,8 +62,17 @@ var shabSearchCmd = &cobra.Command{
 			return nil
 		}
 
-		fmt.Printf("Found %d publications (page %d, showing %d)\n\n",
-			result.Total, result.PageRequest.Page, len(result.Content))
+		if len(opts.LegalForms) > 0 {
+			fmt.Printf("Found %d publications with legal form %s among %d scanned (page %d, showing %d)\n",
+				result.Total, strings.Join(opts.LegalForms, ","), result.Scanned, result.PageRequest.Page, len(result.Content))
+			if result.Truncated {
+				fmt.Println("More raw results were not scanned (raise --max-scan or narrow --since/--until).")
+			}
+			fmt.Println()
+		} else {
+			fmt.Printf("Found %d publications (page %d, showing %d)\n\n",
+				result.Total, result.PageRequest.Page, len(result.Content))
+		}
 
 		if len(result.Content) == 0 {
 			fmt.Println("No results.")
@@ -83,6 +103,67 @@ var shabSearchCmd = &cobra.Command{
 		fmt.Println("\nUse: chli shab publication <number> for details")
 		return nil
 	},
+}
+
+// addShabSearchFlags registers the search flags (also used by the tests).
+func addShabSearchFlags(c *cobra.Command) {
+	c.Flags().String("rubric", "", "Filter by rubric codes (comma-separated, e.g. HR,SB)")
+	c.Flags().String("subrubric", "", "Filter by subrubric: HR01/new, HR02/mutation, HR03/deletion (comma-separated; replaces --rubric)")
+	c.Flags().String("since", "", "Publication date from (YYYY-MM-DD, inclusive)")
+	c.Flags().String("until", "", "Publication date until (YYYY-MM-DD, inclusive)")
+	c.Flags().String("legal-form", "", "Filter by legal form: stiftung, verein, ag, gmbh, genossenschaft or a code such as 0110 (client-side, implies --content)")
+	c.Flags().Bool("content", false, "Include the publication content (text, company, purpose, transaction) in the result")
+	c.Flags().Int("max-scan", 25, "With --legal-form: raw pages of 200 scanned at most")
+	c.Flags().Int("page", 0, "Page number (0-based)")
+	c.Flags().Int("size", 10, "Results per page")
+}
+
+// shabSearchOptions reads and checks the search flags. A query is required
+// unless a filter (subrubric, period, legal form) narrows the search.
+func shabSearchOptions(cmd *cobra.Command, args []string) (api.SHABSearchOptions, error) {
+	f := cmd.Flags()
+	rubricFlag, _ := f.GetString("rubric")
+	subFlag, _ := f.GetString("subrubric")
+	since, _ := f.GetString("since")
+	until, _ := f.GetString("until")
+	legalFlag, _ := f.GetString("legal-form")
+	content, _ := f.GetBool("content")
+	maxScan, _ := f.GetInt("max-scan")
+	page, _ := f.GetInt("page")
+	size, _ := f.GetInt("size")
+
+	o := api.SHABSearchOptions{Keyword: strings.TrimSpace(strings.Join(args, " ")), Since: since, Until: until, Content: content, Page: page, Size: size, MaxScan: maxScan}
+	if rubricFlag != "" {
+		o.Rubrics = strings.Split(rubricFlag, ",")
+	}
+	var err error
+	if o.SubRubrics, err = api.ParseSHABSubRubrics(subFlag); err != nil {
+		return o, err
+	}
+	if o.LegalForms, err = api.ParseSHABLegalForms(legalFlag); err != nil {
+		return o, err
+	}
+	for _, d := range []struct{ name, day string }{{"--since", since}, {"--until", until}} {
+		if d.day == "" {
+			continue
+		}
+		if err := api.ValidateSHABDay(d.day); err != nil {
+			return o, fmt.Errorf("%s: %w", d.name, err)
+		}
+	}
+	if since != "" && until != "" && since > until {
+		return o, fmt.Errorf("--since %s is after --until %s", since, until)
+	}
+	if page < 0 || size <= 0 || maxScan <= 0 {
+		return o, fmt.Errorf("--page must be ≥ 0, --size and --max-scan > 0")
+	}
+	if len(o.LegalForms) > 0 {
+		o.Content = true
+	}
+	if o.Keyword == "" && !o.Filtered() {
+		return o, fmt.Errorf("a query is required unless --subrubric, --since, --until or --legal-form is given")
+	}
+	return o, nil
 }
 
 var shabPublicationCmd = &cobra.Command{
@@ -268,9 +349,7 @@ var shabRubricsCmd = &cobra.Command{
 }
 
 func init() {
-	shabSearchCmd.Flags().String("rubric", "", "Filter by rubric codes (comma-separated, e.g. HR,SB)")
-	shabSearchCmd.Flags().Int("page", 0, "Page number (0-based)")
-	shabSearchCmd.Flags().Int("size", 10, "Results per page")
+	addShabSearchFlags(shabSearchCmd)
 
 	shabPublicationCmd.Flags().Bool("diff", false, "Show field-level diff between previous and current state (HR only)")
 
